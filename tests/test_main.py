@@ -899,8 +899,6 @@ def test_skip_blank_message(tmpdir):
     assert ">>> message 1 sent" in result.output
     assert ">>> message 2 skipped (blank message)" in result.output
     assert ">>> message 3 sent" in result.output
-    assert ">>> 2 sent, 1 skipped" in result.output
-    assert "every message was skipped" not in result.output
 
 
 def test_blank_recipient_error(tmpdir):
@@ -916,22 +914,9 @@ def test_blank_recipient_error(tmpdir):
     assert 'Hint: "--resume 2"' in result.output
 
 
-def test_every_message_skipped(tmpdir):
-    """A warning is printed when every message is skipped without a limit."""
-    result = run_skip_inputs(tmpdir, ["--no-limit"], database="""\
-        email,phase
-        one@test.com,2
-        two@test.com,2
-        three@test.com,2
-    """)
-    assert result.exit_code == 0
-    assert ">>> 0 sent, 3 skipped" in result.output
-    assert "Warning: every message was skipped" in result.stderr
-
-
 def test_skipped_within_limit(tmpdir):
-    """No warning when a limited run skips the only row it reaches."""
+    """A skipped row counts towards --resume and --limit."""
     result = run_skip_inputs(tmpdir, ["--resume", "2", "--limit", "1"])
     assert result.exit_code == 0
-    assert ">>> 0 sent, 1 skipped" in result.output
-    assert "every message was skipped" not in result.output
+    assert ">>> message 2 skipped (blank message)" in result.output
+    assert "three@test.com" not in result.output

@@ -17,13 +17,6 @@ import jinja2
 from . import exceptions
 
 
-# Header lines that mailmerge reads.  A body starting with one of these means
-# the header block ended early.
-HEADER_RE = re.compile(
-    r"(TO|CC|BCC|FROM|SUBJECT|REPLY-TO|ATTACHMENT)\s*:", re.IGNORECASE
-)
-
-
 class TemplateMessage:
     """Represent a templated email message.
 
@@ -74,8 +67,6 @@ class TemplateMessage:
         self._message = email.message_from_string(raw_message)
         self._transform_encoding(raw_message)
         self._transform_recipients()
-        if not self._sender or not self._recipients:
-            self._check_header_block()
         if not self._recipients:
             raise exceptions.MailmergeError(
                 f"{self.template_path}: message has no recipients "
@@ -91,24 +82,6 @@ class TemplateMessage:
         self._message.add_header('Date', email.utils.formatdate())
         assert self._message
         return self._sender, self._recipients, self._message
-
-    def _check_header_block(self):
-        """Raise an error if the header block ended early.
-
-        A blank line inside the headers ends them, pushing the remaining
-        headers into the body.  The usual cause is a Jinja tag on a line of
-        its own between header lines.  Only called when FROM or the
-        recipients are missing, so a body that happens to start with "To:" is
-        not mistaken for headers.
-        """
-        if self._message.is_multipart():
-            return
-        body = self._message.get_payload().lstrip()
-        if HEADER_RE.match(body):
-            raise exceptions.MailmergeError(
-                f"{self.template_path}: a blank line ended the header block "
-                f"early; the body starts with '{body.splitlines()[0]}'"
-            )
 
     def _transform_encoding(self, raw_message):
         """Detect and set character encoding."""
@@ -132,9 +105,9 @@ class TemplateMessage:
             values = self._message.get_all(field, [])
             if any(not v.strip() for v in values):
                 raise exceptions.MailmergeError(
-                    f"{self.template_path}: {field} header is blank.  To "
-                    "skip a row, wrap the whole template in "
-                    "{% if ... %} ... {% endif %}"
+                    f"{self.template_path}: {field} header is blank.  "
+                    "Check the database, or wrap the whole template in "
+                    "{% if %} to skip this message"
                 )
             addrs += email.utils.getaddresses(values)
         self._recipients = [x[1] for x in addrs]

@@ -122,28 +122,27 @@ def test_optional_cc(tmp_path, cc, expected):
     assert message["from"] == "from@test.com"
 
 
-@pytest.mark.parametrize("text, body_start", [
-    ("""\
+@pytest.mark.parametrize("text", [
+    """\
         SUBJECT: Testing mailmerge
         {% if send == "yes" %}TO: to@test.com{% endif %}
         FROM: from@test.com
 
         Hello world!
-    """, "FROM: from@test.com"),
-    ("""\
+    """,
+    """\
         FROM: from@test.com
         {% if send == "yes" %}SUBJECT: Testing{% endif %}
         TO: to@test.com
 
         Hello world!
-    """, "TO: to@test.com"),
+    """,
 ])
-def test_broken_header_block(tmp_path, text, body_start):
-    """A blank line inside the headers produces a helpful error."""
+def test_broken_header_block(tmp_path, text):
+    """A blank line inside the headers is an error, not a send."""
     with pytest.raises(MailmergeError) as err:
         render_text(tmp_path, text, {"send": "no"})
-    assert "a blank line ended the header block early" in str(err.value)
-    assert body_start in str(err.value)
+    assert "message has no recipients" in str(err.value)
 
 
 def test_no_from(tmp_path):
@@ -197,6 +196,7 @@ def test_repeated_header_one_blank(tmp_path):
             Hello world!
         """, {"email": ""})
     assert "TO header is blank" in str(err.value)
+    assert "Check the database" in str(err.value)
 
 
 def test_whitespace_recipient(tmp_path):
