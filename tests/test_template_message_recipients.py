@@ -8,16 +8,10 @@ import pytest
 from mailmerge import TemplateMessage, MailmergeError
 
 
-def render_text(tmp_path, text, context):
-    """Render template text with context."""
-    template_path = tmp_path / "template.txt"
-    template_path.write_text(textwrap.dedent(text), encoding="utf8")
-    return TemplateMessage(template_path).render(context)
-
-
 def test_wrapped_template(tmp_path):
     """A template wrapped in {% if %} keeps its headers when it renders."""
-    text = """\
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
         {% if send == "yes" %}
         TO: to@test.com
         SUBJECT: Testing mailmerge
@@ -25,8 +19,9 @@ def test_wrapped_template(tmp_path):
 
         Hello world!
         {% endif %}
-    """
-    sender, recipients, message = render_text(tmp_path, text, {"send": "yes"})
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    sender, recipients, message = template_message.render({"send": "yes"})
     assert sender == "from@test.com"
     assert recipients == ["to@test.com"]
     assert message["subject"] == "Testing mailmerge"
@@ -80,13 +75,16 @@ def test_wrapped_template(tmp_path):
 ])
 def test_review_cases(tmp_path, text, expected):
     """Each case from the PR #177 review skips, sends or errors."""
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(text, encoding="utf8")
+    template_message = TemplateMessage(template_path)
     if isinstance(expected, str):
         with pytest.raises(MailmergeError, match=expected):
-            render_text(tmp_path, text, {"blank": ""})
+            template_message.render({"blank": ""})
     elif expected is None:
-        assert render_text(tmp_path, text, {"blank": ""}) == (None, [], None)
+        assert template_message.render({"blank": ""}) == (None, [], None)
     else:
-        _, recipients, message = render_text(tmp_path, text, {"blank": ""})
+        _, recipients, message = template_message.render({"blank": ""})
         assert recipients == expected
         assert "bcc" not in message
 
@@ -97,12 +95,15 @@ def test_unparseable_recipient(tmp_path):
     getaddresses() returns ('', '') for it, as it does for a blank value,
     which is why the blank check reads the header values.
     """
-    render_text(tmp_path, """\
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
         TO: {{email}}
         FROM: from@test.com
 
         Hello world!
-    """, {"email": "a@b.com,"})
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    template_message.render({"email": "a@b.com,"})
 
 
 @pytest.mark.parametrize("cc, expected", [
@@ -111,13 +112,16 @@ def test_unparseable_recipient(tmp_path):
 ])
 def test_optional_cc(tmp_path, cc, expected):
     """An {% if %} opened on the TO line adds CC without a blank line."""
-    _, recipients, message = render_text(tmp_path, """\
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
         TO: to@test.com{% if cc %}
         CC: {{cc}}{% endif %}
         FROM: from@test.com
 
         Hello world!
-    """, {"cc": cc})
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    _, recipients, message = template_message.render({"cc": cc})
     assert recipients == expected
     assert message["from"] == "from@test.com"
 
@@ -140,25 +144,48 @@ def test_optional_cc(tmp_path, cc, expected):
 ])
 def test_broken_header_block(tmp_path, text):
     """A blank line inside the headers is an error, not a send."""
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent(text), encoding="utf8")
+    template_message = TemplateMessage(template_path)
     with pytest.raises(MailmergeError) as err:
-        render_text(tmp_path, text, {"send": "no"})
+        template_message.render({"send": "no"})
     assert "message has no recipients" in str(err.value)
 
 
 def test_no_from(tmp_path):
     """A message with recipients but no FROM produces an error."""
-    with pytest.raises(MailmergeError) as err:
-        render_text(tmp_path, """\
-            TO: to@test.com
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
+        TO: to@test.com
 
-            Hello world!
-        """, {})
+        Hello world!
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    with pytest.raises(MailmergeError) as err:
+        template_message.render({})
     assert "message has no FROM header" in str(err.value)
+
+
+@pytest.mark.parametrize("blank", ["", "\xa0"])
+def test_blank_from(tmp_path, blank):
+    """An empty FROM, or one with only a non-breaking space, is an error."""
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
+        TO: to@test.com
+        FROM: {{blank}}
+
+        Hello world!
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    with pytest.raises(MailmergeError) as err:
+        template_message.render({"blank": blank})
+    assert "FROM header is blank.  Check the database" in str(err.value)
 
 
 def test_whitespace_only_message(tmp_path):
     """A render of only spaces, tabs and newlines is a blank message."""
-    result = render_text(tmp_path, """\
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
         {% if send == "yes" %}
         TO: to@test.com
         FROM: from@test.com
@@ -166,47 +193,61 @@ def test_whitespace_only_message(tmp_path):
         Hello world!
         {% endif %}
         {{pad}}
-    """, {"send": "no", "pad": " \t \n  "})
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    result = template_message.render({"send": "no", "pad": " \t \n  "})
     assert result == (None, [], None)
 
 
 def test_text_outside_if(tmp_path):
     """Text outside the {% if %} makes the message non-blank: an error."""
-    with pytest.raises(MailmergeError) as err:
-        render_text(tmp_path, """\
-            {% if send == "yes" %}
-            TO: to@test.com
-            FROM: from@test.com
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
+        {% if send == "yes" %}
+        TO: to@test.com
+        FROM: from@test.com
 
-            Hello world!
-            {% endif %}
-            Regards, the course team
-        """, {"send": "no"})
+        Hello world!
+        {% endif %}
+        Regards, the course team
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    with pytest.raises(MailmergeError) as err:
+        template_message.render({"send": "no"})
     assert "message has no recipients" in str(err.value)
 
 
 def test_repeated_header_one_blank(tmp_path):
     """A blank value in a repeated TO header is an error."""
-    with pytest.raises(MailmergeError) as err:
-        render_text(tmp_path, """\
-            TO: to@test.com
-            TO: {{email}}
-            FROM: from@test.com
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
+        TO: to@test.com
+        TO: {{email}}
+        FROM: from@test.com
 
-            Hello world!
-        """, {"email": ""})
+        Hello world!
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    with pytest.raises(MailmergeError) as err:
+        template_message.render({"email": ""})
     assert "TO header is blank" in str(err.value)
     assert "Check the database" in str(err.value)
 
 
 def test_whitespace_recipient(tmp_path):
-    """A value of only whitespace is blank."""
-    with pytest.raises(MailmergeError) as err:
-        render_text(tmp_path, """\
-            TO: to@test.com
-            CC: {{cc}}
-            FROM: from@test.com
+    """A value of only whitespace is blank.
 
-            Hello world!
-        """, {"cc": "   "})
+    The email parser strips leading spaces but not a non-breaking space.
+    """
+    template_path = tmp_path / "template.txt"
+    template_path.write_text(textwrap.dedent("""\
+        TO: to@test.com
+        CC: {{cc}}
+        FROM: from@test.com
+
+        Hello world!
+    """), encoding="utf8")
+    template_message = TemplateMessage(template_path)
+    with pytest.raises(MailmergeError) as err:
+        template_message.render({"cc": "\xa0"})
     assert "CC header is blank" in str(err.value)

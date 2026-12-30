@@ -72,9 +72,14 @@ class TemplateMessage:
                 f"{self.template_path}: message has no recipients "
                 "(no TO, CC or BCC header)"
             )
-        if not self._sender:
+        if self._sender is None:
             raise exceptions.MailmergeError(
                 f"{self.template_path}: message has no FROM header"
+            )
+        if not self._sender.strip():
+            raise exceptions.MailmergeError(
+                f"{self.template_path}: FROM header is blank.  "
+                "Check the database"
             )
         self._transform_markdown()
         self._transform_attachments()
